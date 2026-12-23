@@ -25,3 +25,7 @@ dist-ssr
 .env
 .env.*
 !.env.example
+
+# Agent skill build output and local skill data
+skill/dist/
+.crewwell/

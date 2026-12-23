@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "video:studio": "remotion studio remotion/index.jsx",
-    "video:render": "remotion render remotion/index.jsx CrewWellDemo out/crewwell-demo.mp4 --overwrite"
+    "video:render": "remotion render remotion/index.jsx CrewWellDemo out/crewwell-demo.mp4 --overwrite",
+    "test:skill": "node --test skill/test/*.test.js",
+    "package:skill": "cd skill/crewwell && rm -f ../dist/crewwell-skill.zip && mkdir -p ../dist && zip -r -X ../dist/crewwell-skill.zip SKILL.md scripts references -x '*.DS_Store'"
   },
   "devDependencies": {
     "@remotion/cli": "^4.0.435",

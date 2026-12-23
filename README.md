@@ -89,3 +89,13 @@ Each user's data is fully namespaced under their unique ID. Managers aggregate b
 - `src/style.css` — Design system and responsive UI styles
 - `crewwell-app.html` — Single-file standalone version
 - `README.md` — This file
+
+## Agent skill
+
+`skill/crewwell/` packages this app as a `SKILL.md` agent skill (Claude Code, Codex, Cursor and other
+SKILL.md-compatible agents) with a zero-dependency Node CLI that keeps data in one local JSON file and
+makes no network calls. The web app imports its rules from `skill/crewwell/scripts/lib/core.mjs`, so the app and the skill always give the same results.
+
+- Try it: `node skill/crewwell/scripts/crewwell.mjs --help`
+- Test: `npm run test`
+- Package for a marketplace: `skill:npm run package:skill` → `skill/dist/crewwell-skill.zip` (SKILL.md at the zip root)

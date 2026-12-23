@@ -13,6 +13,20 @@ import './style.css';
    ══════════════════════════════════════════════════════ */
 
 /* ── Storage key prefixes ── */
+// Analytics rules are shared with the agent skill so both give the same answers.
+import {
+  DEFAULT_CREWS,
+  DEFAULT_SITES,
+  computeAlerts,
+  computeIncidentCorrelation,
+  computeNudges,
+  computeRecommendations,
+  computeReferrals,
+  computeStats,
+  normalizeCheckin as normalizeCheckinCore,
+  isHighRisk
+} from '../skill/crewwell/scripts/lib/core.mjs';
+
 const USERS_REGISTRY_KEY = 'crewwell.users.registry';
 const SESSION_KEY = 'crewwell.session.active';
 
@@ -22,14 +36,6 @@ function userKey(userId, suffix) {
 
 /* ── Default data ── */
 
-const DEFAULT_CREWS = [
-  'Steel', 'Concrete', 'Electrical', 'Logistics', 'Scaffolding',
-  'Plumbing', 'HVAC', 'Roofing', 'Painting', 'Demolition',
-  'Carpentry', 'Welding', 'Heavy Equipment', 'Safety & Compliance',
-  'Site Preparation',
-];
-
-const DEFAULT_SITES = ['North Yard', 'Tower A', 'West Access', 'Plant Room'];
 
 const SUPPORTED_LOCALES = [
   { id: 'en', label: 'English' },
@@ -775,105 +781,46 @@ function getFilteredCheckins() {
 function renderStats(checkins) {
   const el = document.querySelector('#stats');
   if (!el) return;
-  const avgStress = average(checkins.map((i) => i.stress));
-  const avgFatigue = average(checkins.map((i) => i.fatigue));
-  const highRisk = checkins.filter((i) => i.stress >= 4 || i.fatigue >= 4 || i.safetyReady === 'no').length;
-  const readiness = checkins.length === 0 ? 0 : Math.round((checkins.filter((i) => i.safetyReady === 'yes').length / checkins.length) * 100);
-  const incidents = checkins.filter((i) => i.incidentRecent === 'yes').length;
-
+  const s = computeStats(checkins);
   const stats = [
-    { label: t('totalCheckIns'), value: checkins.length },
-    { label: t('avgStress'), value: avgStress.toFixed(1) },
-    { label: t('avgFatigue'), value: avgFatigue.toFixed(1) },
-    { label: t('safetyReadyRate'), value: `${readiness}%` },
-    { label: t('highRiskEntries'), value: highRisk },
-    { label: t('incidentFlags'), value: incidents },
+    { label: t('totalCheckIns'), value: s.total },
+    { label: t('avgStress'), value: s.avgStress.toFixed(1) },
+    { label: t('avgFatigue'), value: s.avgFatigue.toFixed(1) },
+    { label: t('safetyReadyRate'), value: `${s.readiness}%` },
+    { label: t('highRiskEntries'), value: s.highRisk },
+    { label: t('incidentFlags'), value: s.incidents },
   ];
-
-  el.innerHTML = stats.map((s) => `<article class="stat-card"><p>${s.label}</p><strong>${s.value}</strong></article>`).join('');
+  el.innerHTML = stats.map((x) => `<article class="stat-card"><p>${x.label}</p><strong>${x.value}</strong></article>`).join('');
 }
 
 function renderAlerts(checkins) {
   const list = document.querySelector('#alerts-list');
   if (!list) return;
-  if (checkins.length === 0) { list.innerHTML = `<li>${t('emptyCheckins')}</li>`; return; }
-
-  const sorted = [...checkins].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-  const latest = sorted.slice(0, 3);
-  const previous = sorted.slice(3, 6);
-  const alerts = [];
-
-  if (previous.length > 0 && average(latest.map((i) => i.stress)) - average(previous.map((i) => i.stress)) >= 0.8)
-    alerts.push(t('alertStressRise'));
-  if (previous.length > 0 && average(latest.map((i) => i.fatigue)) - average(previous.map((i) => i.fatigue)) >= 0.8)
-    alerts.push(t('alertFatigueRise'));
-  if (latest.some((i) => i.safetyReady === 'no'))
-    alerts.push(t('alertSafetyNo'));
-  if (alerts.length === 0)
-    alerts.push(t('noCriticalAlerts'));
-
-  list.innerHTML = alerts.map((a) => `<li>${a}</li>`).join('');
+  list.innerHTML = computeAlerts(checkins).map((m) => `<li>${msg(m)}</li>`).join('');
 }
 
 function renderRecommendations(checkins) {
-  const el = document.querySelector('#reco-list');
-  if (!el) return;
-  const recos = [];
-  if (average(checkins.map((i) => i.stress)) >= 3.5) recos.push(t('recoStress'));
-  if (average(checkins.map((i) => i.fatigue)) >= 3.5) recos.push(t('recoFatigue'));
-  if (checkins.some((i) => i.safetyReady === 'no')) recos.push(t('recoSafety'));
-  if (checkins.length < 5) recos.push(t('recoParticipation'));
-  if (recos.length === 0) recos.push(t('recoMaintain'));
-  el.innerHTML = recos.map((r) => `<li>${r}</li>`).join('');
+  const list = document.querySelector('#reco-list');
+  if (!list) return;
+  list.innerHTML = computeRecommendations(checkins).map((m) => `<li>${msg(m)}</li>`).join('');
 }
 
 function renderSupervisorNudges(checkins) {
   const list = document.querySelector('#nudge-list');
   if (!list) return;
-  if (checkins.length === 0) { list.innerHTML = `<li>${t('emptyCheckins')}</li>`; return; }
-
-  const nudges = [];
-  if (checkins.filter((i) => isHighRisk(i)).length >= 2) nudges.push(t('nudgeRapid'));
-  if (checkins.some((i) => i.incidentRecent === 'yes')) nudges.push(t('nudgeIncident'));
-  if (checkins.filter((i) => i.anonymous).length / checkins.length >= 0.6) nudges.push(t('nudgeTrust'));
-  if (checkins.length < 8) nudges.push(t('nudgeCoverage'));
-  if (nudges.length === 0) nudges.push(t('nudgeSteady'));
-  list.innerHTML = nudges.map((n) => `<li>${n}</li>`).join('');
+  list.innerHTML = computeNudges(checkins).map((m) => `<li>${msg(m)}</li>`).join('');
 }
 
 function renderIncidentCorrelation(checkins) {
   const el = document.querySelector('#incident-correlation');
   if (!el) return;
-  if (checkins.length === 0) { el.textContent = t('emptyCheckins'); return; }
-
-  const wi = checkins.filter((i) => i.incidentRecent === 'yes');
-  const wo = checkins.filter((i) => i.incidentRecent !== 'yes');
-  if (wi.length === 0) { el.textContent = t('incidentNoSignals'); return; }
-
-  const withRate = percentage(wi.filter((i) => isHighRisk(i)).length, wi.length);
-  const withoutRate = percentage(wo.filter((i) => isHighRisk(i)).length, wo.length || 1);
-  const delta = Math.round(withRate - withoutRate);
-
-  if (delta >= 10)
-    el.textContent = formatCopy('incidentHigherRisk', { diff: String(Math.abs(delta)), withRate: String(withRate), withoutRate: String(withoutRate) });
-  else if (delta <= -10)
-    el.textContent = formatCopy('incidentLowerRisk', { diff: String(Math.abs(delta)), withRate: String(withRate), withoutRate: String(withoutRate) });
-  else
-    el.textContent = formatCopy('incidentNeutral', { withRate: String(withRate), withoutRate: String(withoutRate) });
+  el.textContent = msg(computeIncidentCorrelation(checkins));
 }
 
 function renderReferrals(checkins) {
   const list = document.querySelector('#referral-list');
   if (!list) return;
-  if (checkins.length === 0) { list.innerHTML = `<li>${t('noReferrals')}</li>`; return; }
-
-  const refs = [];
-  if (average(checkins.map((i) => i.stress)) >= 3.5) refs.push(t('referralEap'));
-  if (average(checkins.map((i) => i.fatigue)) >= 3.5) refs.push(t('referralFatigue'));
-  if (checkins.some((i) => i.incidentRecent === 'yes') || checkins.some((i) => i.safetyReady === 'no'))
-    refs.push(t('referralSafety'));
-  if (refs.length === 0) refs.push(t('referralPreventive'));
-  list.innerHTML = refs.map((r) => `<li>${r}</li>`).join('');
+  list.innerHTML = computeReferrals(checkins).map((m) => `<li>${msg(m)}</li>`).join('');
 }
 
 function renderTable(checkins) {
@@ -976,21 +923,7 @@ function verifyPin(pin, storedHash) {
 /* ── Normalize ── */
 
 function normalizeCheckin(item) {
-  return {
-    id: String(item.id || crypto.randomUUID()),
-    timestamp: item.timestamp ? new Date(item.timestamp).toISOString() : new Date().toISOString(),
-    ownerId: String(item.ownerId || ''),
-    ownerName: String(item.ownerName || ''),
-    workerName: String(item.workerName || 'Anonymous'),
-    anonymous: Boolean(item.anonymous),
-    crew: String(item.crew || ''),
-    site: String(item.site || ''),
-    stress: Number(item.stress || 1),
-    fatigue: Number(item.fatigue || 1),
-    safetyReady: item.safetyReady === 'no' ? 'no' : 'yes',
-    incidentRecent: item.incidentRecent === 'yes' ? 'yes' : 'no',
-    notes: String(item.notes || ''),
-  };
+  return normalizeCheckinCore(item, () => crypto.randomUUID());
 }
 
 /* ══════════════════════════════════════════════════════
@@ -1011,20 +944,15 @@ function setEl(el, message, cls) {
   if (el) { el.textContent = message; el.className = `status-message ${cls}`; }
 }
 
-function average(values) {
-  return values.length === 0 ? 0 : values.reduce((s, v) => s + v, 0) / values.length;
-}
 
-function percentage(count, total) {
-  return total ? Math.round((count / total) * 100) : 0;
-}
 
-function isHighRisk(item) {
-  return item.stress >= 4 || item.fatigue >= 4 || item.safetyReady === 'no';
-}
 
 function t(key) {
   return (COPY[state.locale] || COPY.en)[key] || COPY.en[key] || key;
+}
+
+function msg(message) {
+  return message.vars ? formatCopy(message.key, message.vars) : t(message.key);
 }
 
 function formatCopy(key, vars) {
@@ -1105,6 +1033,7 @@ function buildCopyTable() {
       nudgeCoverage: 'Participation is low. Remind crew leads before shift start.',
       nudgeSteady: 'Nudges are stable. Keep monitoring.',
       incidentNoSignals: 'No incident-linked check-ins yet.',
+      incidentTooFew: 'Too few check-ins to compare incident and non-incident groups yet.',
       incidentHigherRisk: 'High-risk rate is {diff}% higher when incidents are reported ({withRate}% vs {withoutRate}%).',
       incidentLowerRisk: 'High-risk rate is {diff}% lower when incidents are reported ({withRate}% vs {withoutRate}%).',
       incidentNeutral: 'Incident and non-incident check-ins show similar high-risk rates ({withRate}% vs {withoutRate}%).',
@@ -1160,7 +1089,7 @@ function buildCopyTable() {
       recoParticipation: 'Aumentar participación.', recoMaintain: 'Mantener plan.',
       nudgeRapid: 'Ronda de 10 min.', nudgeIncident: 'Debrief de turno.',
       nudgeTrust: 'Uso anónimo alto.', nudgeCoverage: 'Participación baja.',
-      nudgeSteady: 'Estable.', incidentNoSignals: 'Sin señales.',
+      nudgeSteady: 'Estable.', incidentNoSignals: 'Sin señales.', incidentTooFew: 'Muy pocos registros para comparar.',
       incidentHigherRisk: 'Alto riesgo {diff}% mayor ({withRate}% vs {withoutRate}%).',
       incidentLowerRisk: 'Alto riesgo {diff}% menor ({withRate}% vs {withoutRate}%).',
       incidentNeutral: 'Tasas similares ({withRate}% vs {withoutRate}%).',
@@ -1210,7 +1139,7 @@ function buildCopyTable() {
       recoParticipation: 'Augmenter participation.', recoMaintain: 'Maintenir le plan.',
       nudgeRapid: 'Ronde 10 min.', nudgeIncident: 'Débrief sécurité.',
       nudgeTrust: 'Usage anonyme élevé.', nudgeCoverage: 'Participation faible.',
-      nudgeSteady: 'Stable.', incidentNoSignals: 'Aucun signal.',
+      nudgeSteady: 'Stable.', incidentNoSignals: 'Aucun signal.', incidentTooFew: 'Trop peu de relevés pour comparer.',
       incidentHigherRisk: 'Haut risque {diff}% plus élevé ({withRate}% vs {withoutRate}%).',
       incidentLowerRisk: 'Haut risque {diff}% plus bas ({withRate}% vs {withoutRate}%).',
       incidentNeutral: 'Taux similaires ({withRate}% vs {withoutRate}%).',
